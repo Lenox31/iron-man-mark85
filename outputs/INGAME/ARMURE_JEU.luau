@@ -423,12 +423,55 @@ local function takeJetpack(character, humanoid)
 	return "JetPack not equipped: send the [Suit] line from the F9 console"
 end
 
+-- ===== posture en vol : l'avatar "tombe" avec le jetpack, donc bras leves ; on garde sa posture de repos =====
+-- Les animations jouees par ton client sur ton avatar sont repliquees par Roblox : les autres joueurs voient la meme chose.
+local swapped, calmLinks = {}, {}          -- Animation -> identifiant d'origine ; connexions
+local function animationsIn(holder, name)
+	local folder, list = holder and holder:FindFirstChild(name), {}
+	for _, o in ipairs(folder and folder:GetChildren() or {}) do if o:IsA("Animation") then list[#list + 1] = o end end
+	return list
+end
+local function uncalm()
+	for _, c in ipairs(calmLinks) do c:Disconnect() end
+	table.clear(calmLinks)
+	for animation, id in pairs(swapped) do pcall(function() animation.AnimationId = id end) end
+	table.clear(swapped)
+end
+local function calm(character, humanoid)
+	uncalm()
+	local holder, animator = character:FindFirstChild("Animate"), humanoid:FindFirstChildOfClass("Animator")
+	local idle = animationsIn(holder, "idle")[1]
+	if not (idle and animator) then return end
+	local rest, falling, known = idle.AnimationId, {}, {}
+	for _, folder in ipairs(holder:GetChildren()) do for _, o in ipairs(animationsIn(holder, folder.Name)) do known[o.AnimationId] = true end end
+	for _, name in ipairs({ "fall", "jump" }) do
+		for _, o in ipairs(animationsIn(holder, name)) do
+			if o.AnimationId ~= rest then
+				falling[o.AnimationId], swapped[o] = true, o.AnimationId
+				o.AnimationId = rest          -- le script Animate de Roblox recharge tout seul
+			end
+		end
+	end
+	local function check(track)
+		local id = track.Animation and track.Animation.AnimationId
+		if not id then return end
+		if falling[id] then track:Stop(0.2)
+		elseif not known[id] then          -- une animation propre au jeu : on la signale sans y toucher
+			known[id] = true
+			print("[Suit] animation du jeu = " .. id .. " (" .. tostring(track.Name) .. ")")
+		end
+	end
+	for _, track in ipairs(animator:GetPlayingAnimationTracks()) do check(track) end
+	calmLinks[1] = animator.AnimationPlayed:Connect(check)
+end
+
 -- ===== port =====
 local function restore() for _, piece in ipairs(pieces) do for part, collide in pairs(piece.collide or {}) do if part.Parent then part.CanCollide = collide end end end end
 local function halt()
 	if loop then loop:Disconnect() loop = nil end
 	if died then died:Disconnect() died = nil end
 	restore()
+	uncalm()
 	dropGear()
 	reveal()
 	worn, moving = false, false
@@ -469,6 +512,7 @@ local function toggle()
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 	if not humanoid or humanoid.Health <= 0 then error("Your character is not ready", 0) end
 	if worn then
+		uncalm()
 		dropGear()
 		reveal()
 		say("Removing the suit...")
@@ -517,6 +561,7 @@ local function toggle()
 	animate(character, true, function()
 		worn = true
 		if CONFIG.HIDE_BODY then conceal(character) end
+		pcall(calm, character, humanoid)
 		local note = lost > 0 and ("Suit on, %d blocks missing"):format(lost) or "Suit on"
 		say(note)
 		task.spawn(function()
