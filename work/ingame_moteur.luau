@@ -1,14 +1,20 @@
 --[[
-Armure portee dans Build a Boat for Treasure. Genere par work/ingame.py : modifier le generateur ou work/ingame_moteur.luau.
-1. Construire : l'Autobuild du F/A-18 pose les plaques avec les outils du jeu et les blocs de TON inventaire.
-2. Lancer le bateau dans le jeu, pour que les plaques ne soient plus ancrees.
-3. Enfiler / retirer : les plaques volent vers leur membre, le suivent, puis reviennent.
-Il faut : la fenetre du F/A-18 ouverte et un avatar R6. Le plan est lu en ligne, en memoire : rien n'est ecrit sur la machine.
-Jamais teste en jeu. Le mouvement suppose que ton client simule tes blocs lances (verifie avant chaque depart si l'executeur le permet).
+Armure portee dans Build a Boat for Treasure, dans un onglet de la fenetre du F/A-18. Genere par work/ingame.py.
+1. Build : l'Autobuild pose chaque plaque a plat sur ton terrain, en rangees, avec les blocs de TON inventaire.
+2. Launch (bouton du jeu) : les plaques ne sont plus ancrees.
+3. Equip : elles volent vers leur membre et le suivent, puis le jetpack vient dans le dos. Unequip : trajet inverse.
+Avatar R6 ou R15. Le plan est lu en ligne, en memoire : rien n'est ecrit sur la machine.
+Jamais teste en jeu. Le mouvement suppose que ton client simule tes blocs lances ; c'est verifie si l'executeur le permet.
 ]]
 local PLAN = --[[PLAN]]nil
 local DATA = --[[DATA]]nil
-local CONFIG = { FLIGHT = 0.8, STEP = 0.16, ARC = 1.1, HIDE_BODY = true, URL = "https://raw.githubusercontent.com/Lenox31/iron-man-mark85/main/outputs/INGAME/" .. PLAN .. ".Build" }          -- memes reglages que la version Studio
+local CONFIG = {
+	URL = "https://raw.githubusercontent.com/Lenox31/iron-man-mark85/main/outputs/INGAME/" .. PLAN .. ".Build",
+	PANEL_URL = "https://raw.githubusercontent.com/Lenox31/F-A-18/main/LANCER.luau",
+	FLIGHT = 0.8, STEP = 0.16, ARC = 1.1, HIDE_BODY = true,          -- memes reglages que la version Studio
+	GAP = 0.6, MARGIN = 4, LIFT = 0.05,          -- studs : entre deux plaques, au bord du terrain, au-dessus du sol
+	JETPACK = "JetPack",
+}
 local RunService = game:GetService("RunService")
 local player = game:GetService("Players").LocalPlayer
 local env = (getgenv and getgenv()) or _G
@@ -21,17 +27,65 @@ local function poseAt(from, to, t)
 	local k = ease(t)
 	return from:Lerp(to, k) + Vector3.new(0, CONFIG.ARC * 4 * k * (1 - k), 0)
 end
-local goals, total, last = {}, 0, 0          -- ID du bloc -> membre, etape, plaque, place sur le membre
+local goals, total, last = {}, 0, 0          -- ID du bloc -> plaque, place sur le membre R6
 for index, p in ipairs(DATA) do
 	last = math.max(last, p.stage)
+	local x, y, z = 0, 0, 0
 	for _, b in ipairs(p.blocks) do
-		goals[b[1]] = { limb = p.limb, stage = p.stage, panel = index, cf = CFrame.new(b[2], b[3], b[4]) * CFrame.Angles(b[5], b[6], b[7]) }
+		goals[b[1]] = { panel = index, cf = CFrame.new(b[2], b[3], b[4]) * CFrame.Angles(b[5], b[6], b[7]) }
+		x, y, z = x + b[2], y + b[3], z + b[4]
 		total += 1
 	end
+	p.middle = Vector3.new(x / #p.blocks, y / #p.blocks, z / #p.blocks)
+end
+-- boite qui contient des blocs { cf, size }
+local function bounds(list)
+	local lo, hi = { math.huge, math.huge, math.huge }, { -math.huge, -math.huge, -math.huge }
+	for _, b in ipairs(list) do
+		local c, s = { b.cf:GetComponents() }, { b.size.X / 2, b.size.Y / 2, b.size.Z / 2 }
+		for axis = 1, 3 do
+			local r = 1 + axis * 3
+			local half = math.abs(c[r]) * s[1] + math.abs(c[r + 1]) * s[2] + math.abs(c[r + 2]) * s[3]
+			lo[axis], hi[axis] = math.min(lo[axis], c[axis] - half), math.max(hi[axis], c[axis] + half)
+		end
+	end
+	return Vector3.new(lo[1], lo[2], lo[3]), Vector3.new(hi[1], hi[2], hi[3])
+end
+-- groupes de blocs -> memes blocs couches sur leur face la plus fine, en rangees centrees sur le terrain (repere du terrain)
+local function lineUp(groups, width, depth, ground)
+	local rows, row, used = {}, nil, 0
+	for _, group in ipairs(groups) do
+		local lo, hi = bounds(group.list)
+		local d, turn = hi - lo, CFrame.new(0, 0, 0)
+		if d.Z <= d.X and d.Z <= d.Y then turn = CFrame.Angles(group.out.Z >= 0 and -math.pi / 2 or math.pi / 2, 0, 0)
+		elseif d.X < d.Y then turn = CFrame.Angles(0, 0, group.out.X >= 0 and math.pi / 2 or -math.pi / 2) end
+		if group.upright then turn = CFrame.new(0, 0, 0) end
+		for _, b in ipairs(group.list) do b.cf = turn * b.cf end
+		lo, hi = bounds(group.list)
+		group.lo, group.size = lo, hi - lo
+		if not row or used + group.size.X > width then row, used = { depth = 0, width = 0 }, 0 rows[#rows + 1] = row end
+		row[#row + 1] = group
+		row.width = used + group.size.X
+		row.depth = math.max(row.depth, group.size.Z)
+		used = row.width + CONFIG.GAP
+	end
+	local deep = -CONFIG.GAP
+	for _, r in ipairs(rows) do deep += r.depth + CONFIG.GAP end
+	local z = -deep / 2
+	for _, r in ipairs(rows) do
+		local x = -r.width / 2
+		for _, group in ipairs(r) do
+			local move = Vector3.new(x, ground + CONFIG.LIFT, z + (r.depth - group.size.Z) / 2) - group.lo
+			for _, b in ipairs(group.list) do b.cf = b.cf + move end
+			x += group.size.X + CONFIG.GAP
+		end
+		z += r.depth + CONFIG.GAP
+	end
+	return deep <= depth, #rows
 end
 
 -- ===== etat =====
-local say = function(_) end
+local say, refresh = function(_) end, function() end
 local items, pieces = nil, {}          -- blocs poses par l'Autobuild ; ensembles soudes a deplacer
 local worn, moving, building, loop, died = false, false, false, nil, nil
 local hidden = {}
@@ -41,29 +95,56 @@ local function reveal()
 end
 local function conceal(character)
 	for _, item in ipairs(character:GetDescendants()) do
-		if (item:IsA("BasePart") or item:IsA("Decal")) and not item:FindFirstAncestorOfClass("Tool") then
+		if (item:IsA("BasePart") or item:IsA("Decal")) and not item:FindFirstAncestorOfClass("Tool") and item.Name ~= "HumanoidRootPart" then
 			hidden[item] = item.Transparency
 			item.Transparency = 1
 		end
 	end
 end
 local function partOf(item) return item.model and item.model.Parent and item.model:FindFirstChild("PPart") or nil end
+local function controlled(part) return not isnetworkowner or isnetworkowner(part) end
 
--- ===== construction avec l'inventaire =====
+-- ===== pose au sol avec l'inventaire =====
+local function arrange(list)
+	local zone = workspace:FindFirstChild(tostring(player.TeamColor) .. "Zone")
+	if not zone then error("No plot found for your team", 0) end
+	local groups, extra = {}, {}
+	for index, p in ipairs(DATA) do groups[index] = { list = {}, out = Vector3.new(-p.middle.X, 0, -p.middle.Z) } end          -- le plan regarde vers +Z, l'avatar vers -Z
+	for _, item in ipairs(list) do
+		local goal = goals[item.id]
+		local entry = { item = item, cf = item.cf, size = item.size or Vector3.new(3, 3, 3) }
+		if goal and item.size then table.insert(groups[goal.panel].list, entry)
+		else extra[#extra + 1] = { list = { entry }, out = Vector3.new(0, 0, 1), upright = true } end
+	end
+	for _, group in ipairs(groups) do if #group.list == 0 then error("The plan does not match this script", 0) end end
+	for _, group in ipairs(extra) do groups[#groups + 1] = group end
+	local fits, rows = lineUp(groups, zone.Size.X - 2 * CONFIG.MARGIN, zone.Size.Z - 2 * CONFIG.MARGIN, zone.Size.Y / 2)
+	if not fits then error("Your plot is too small for this suit", 0) end
+	for _, group in ipairs(groups) do for _, entry in ipairs(group.list) do entry.item.cf = entry.cf end end
+	return rows
+end
 local function construct()
 	local autobuild = env.Autobuild
-	if not autobuild then error("ouvre d'abord la fenetre du F/A-18 (LANCER.luau)", 0) end
-	if autobuild.state.busy then error("l'Autobuild travaille deja", 0) end
-	say("Lecture du plan en ligne...")
+	if not autobuild then error("Autobuild is not loaded yet, try again in a few seconds", 0) end
+	local state = autobuild.state
+	if state.busy then error("Autobuild is already working", 0) end
+	say("Loading the plan...")
 	autobuild.choose({ path = CONFIG.URL, name = PLAN, online = true })          -- online : l'Autobuild le garde en memoire
-	if autobuild.state.path ~= CONFIG.URL then error("plan introuvable en ligne : depot prive ou connexion coupee", 0) end
-	local list = autobuild.state.items
-	if autobuild.state.name ~= PLAN or not list or #list ~= total then error("plan illisible ou different de ce script", 0) end
-	local _, _, missing, outside = autobuild.survey(list)
-	if #missing > 0 then error("il te manque : " .. table.concat(missing, ", "), 0) end          -- rien n'est pose si le stock ne suffit pas
-	if outside > 0 then error(outside .. " blocs hors du terrain : deplace le plan dans l'onglet Autobuild", 0) end
+	local list = state.items
+	if state.path ~= CONFIG.URL or state.name ~= PLAN or not list then error("Plan not found online: private repository or no connection", 0) end
+	local metal = 0
+	for _, item in ipairs(list) do if goals[item.id] then metal += 1 end end
+	if metal ~= total then error("The plan does not match this script", 0) end
+	state.shift, state.turn, state.moved = Vector3.zero, 0, false
+	local rows = arrange(list)
+	local _, _, missing = autobuild.survey(list)
+	local blocking, pack = {}, true
+	for _, text in ipairs(missing) do
+		if text:find(CONFIG.JETPACK, 1, true) then pack = false else blocking[#blocking + 1] = text end
+	end
+	if #blocking > 0 then error("You are missing: " .. table.concat(blocking, ", "), 0) end          -- rien n'est pose si les plaques ne sont pas toutes possibles
 	local done, ok, result = false, false, nil
-	say("Construction avec ton inventaire...")
+	say(("Building in %d rows..."):format(rows))
 	autobuild.run(function()
 		ok, result = pcall(autobuild.build)
 		done = true
@@ -72,137 +153,233 @@ local function construct()
 	while not done do task.wait(0.1) end
 	if not ok then error(tostring(result), 0) end
 	items = list
-	if result.placed < total then error(("%d / %d blocs poses : refais Clear plot puis Construire"):format(result.placed, total), 0) end
-	say(("%d blocs poses. Lance le bateau, puis Enfiler"):format(result.placed))
+	local placed = 0
+	for _, item in ipairs(list) do if goals[item.id] and partOf(item) then placed += 1 end end
+	if placed < total then error(("%d / %d blocks placed: Clear plot, then Build again"):format(placed, total), 0) end
+	say("Ready. Press Launch in the game, then Equip" .. (pack and "" or "\nNo JetPack in your inventory"))
+end
+
+-- ===== membres : R6 tel quel, R15 recalcule sur les proportions de l'avatar =====
+local R6_SIZE = { Head = Vector3.new(1.2, 1.2, 1.2), Torso = Vector3.new(2, 2, 1) }
+local GROUPS = { Head = { "Head" }, Torso = { "UpperTorso", "LowerTorso" } }
+for _, side in ipairs({ "Left", "Right" }) do
+	for _, name in ipairs({ "Arm", "Leg" }) do
+		R6_SIZE[side .. " " .. name] = Vector3.new(1, 2, 1)
+		GROUPS[side .. " " .. name] = { side .. "Upper" .. name, side .. "Lower" .. name, side .. (name == "Arm" and "Hand" or "Foot") }
+	end
+end
+local function restPose(character)          -- place des membres au repos, sans l'animation en cours
+	local root = character:FindFirstChild("HumanoidRootPart")
+	local pose, joints, changed = { [root] = CFrame.new(0, 0, 0) }, {}, true
+	for _, o in ipairs(character:GetDescendants()) do if o:IsA("Motor6D") and o.Part0 and o.Part1 then joints[#joints + 1] = o end end
+	while changed do
+		changed = false
+		for _, j in ipairs(joints) do
+			if pose[j.Part0] and not pose[j.Part1] then pose[j.Part1] = pose[j.Part0] * j.C0 * j.C1:Inverse() changed = true end
+		end
+	end
+	return pose
+end
+local function fit(character, r15)
+	local out = {}
+	if not r15 then
+		for id, goal in pairs(goals) do out[id] = { limb = character:FindFirstChild(DATA[goal.panel].limb), cf = goal.cf } end
+		return out
+	end
+	local pose, boxes = restPose(character), {}
+	for name, list in pairs(GROUPS) do
+		local entries = {}
+		for _, partName in ipairs(list) do
+			local part = character:FindFirstChild(partName)
+			if part and pose[part] then entries[#entries + 1] = { cf = pose[part], size = part.Size } end
+		end
+		if #entries == 0 then error("Your avatar has no " .. name, 0) end
+		local lo, hi = bounds(entries)
+		boxes[name] = { middle = Vector3.new((lo.X + hi.X) / 2, (lo.Y + hi.Y) / 2, (lo.Z + hi.Z) / 2), size = hi - lo }
+	end
+	for id, goal in pairs(goals) do
+		local p = DATA[goal.panel]
+		local limb, b, six = character:FindFirstChild(p.r15), boxes[p.limb], R6_SIZE[p.limb]
+		if not (limb and pose[limb]) then error("Your avatar has no " .. p.r15, 0) end
+		local m = p.middle
+		local target = Vector3.new(m.X * b.size.X / six.X, m.Y * b.size.Y / six.Y, m.Z * b.size.Z / six.Z)          -- la plaque se decale, sa taille ne change pas
+		out[id] = { limb = limb, cf = pose[limb]:Inverse() * (goal.cf + (b.middle + target - m)) }
+	end
+	return out
 end
 
 -- ===== regroupement : un ensemble soude = une piece a deplacer =====
-local function collect()
-	if not items then error("construis l'armure d'abord", 0) end
+local function collect(places)
+	if not items then error("Press Build first", 0) end
 	local found, seen, owned, lost = {}, {}, 0, 0
 	for _, item in ipairs(items) do
-		local part, goal = partOf(item), goals[item.id]
-		if part and goal then
-			if part.Anchored then error("lance le bateau d'abord : les plaques sont encore ancrees", 0) end
+		local goal = goals[item.id]
+		local part = goal and partOf(item)
+		if part then
+			if part.Anchored then error("Press Launch in the game first", 0) end
 			local root = part.AssemblyRootPart or part
 			local piece = seen[root]
 			if not piece then
-				piece = { part = part, goal = goal, parts = {} }
+				local place = places[item.id]
+				piece = { part = part, panel = goal.panel, stage = DATA[goal.panel].stage, limb = place.limb, cf = place.cf, parts = {} }
 				seen[root] = piece
 				found[#found + 1] = piece
-				if not isnetworkowner or isnetworkowner(root) then owned += 1 end
-			elseif piece.goal.panel ~= goal.panel then
-				error("deux plaques sont soudees ensemble : refais Clear plot puis Construire", 0)
+				if controlled(root) then owned += 1 end
+			elseif piece.panel ~= goal.panel then
+				error("Two plates are welded together: Clear plot, then Build again", 0)
 			end
 			piece.parts[#piece.parts + 1] = part
-		else
+		elseif goal then
 			lost += 1
 		end
 	end
-	if #found == 0 then error("aucune plaque trouvee : reconstruis l'armure", 0) end
-	if owned < #found then error(("ton client ne controle que %d plaques sur %d : approche-toi et reessaie"):format(owned, #found), 0) end
+	if #found == 0 then error("No plate found: Build the suit again", 0) end
+	if owned < #found then error(("You only control %d plates out of %d: stand closer and retry"):format(owned, #found), 0) end
 	return found, lost
 end
-local function move(piece, target, velocity)
-	local root = piece.part.AssemblyRootPart or piece.part
-	root.CFrame = target * piece.part.CFrame:ToObjectSpace(root.CFrame)
+local function move(part, target, velocity)
+	local root = part.AssemblyRootPart or part
+	root.CFrame = target * part.CFrame:ToObjectSpace(root.CFrame)
 	root.AssemblyLinearVelocity = velocity
 	root.AssemblyAngularVelocity = Vector3.zero
 end
 
+-- ===== jetpack : amene dans le dos, puis active par ce que le modele propose vraiment =====
+local function takeJetpack(character)
+	local part
+	for _, item in ipairs(items or {}) do if item.kind == CONFIG.JETPACK then part = partOf(item) end end
+	if not part then return "No JetPack" end
+	if part.Anchored or not controlled(part.AssemblyRootPart or part) then return "JetPack out of reach" end
+	local root, added = character:FindFirstChild("HumanoidRootPart"), false
+	local watch = character.DescendantAdded:Connect(function(o) if not o:IsA("Sound") and not o:IsA("Animation") then added = true end end)
+	local model = part.Parent
+	for _ = 1, 20 do
+		if not (part.Parent and root.Parent) or added then break end
+		move(part, root.CFrame * CFrame.new(0, 0, 1.2), root.AssemblyLinearVelocity)
+		for _, o in ipairs(model:GetDescendants()) do
+			if o:IsA("ProximityPrompt") and fireproximityprompt then pcall(fireproximityprompt, o)
+			elseif o:IsA("ClickDetector") and fireclickdetector then pcall(fireclickdetector, o)
+			elseif o:IsA("TouchTransmitter") and firetouchinterest then pcall(firetouchinterest, root, o.Parent, 0) pcall(firetouchinterest, root, o.Parent, 1) end
+		end
+		task.wait(0.1)
+	end
+	watch:Disconnect()
+	return added and "JetPack equipped" or "JetPack behind you: take it by hand"
+end
+
 -- ===== port =====
+local function restore() for _, piece in ipairs(pieces) do for part, collide in pairs(piece.collide or {}) do if part.Parent then part.CanCollide = collide end end end end
 local function halt()
 	if loop then loop:Disconnect() loop = nil end
 	if died then died:Disconnect() died = nil end
+	restore()
 	reveal()
 	worn, moving = false, false
+	refresh()
 end
-local function restore() for _, piece in ipairs(pieces) do for part, collide in pairs(piece.collide or {}) do if part.Parent then part.CanCollide = collide end end end end
 local function animate(character, putOn, finished)
 	local start = os.clock()
 	for _, piece in ipairs(pieces) do
-		piece.from, piece.at = nil, launchTime(putOn and piece.goal.stage or last - piece.goal.stage + 1)
+		piece.from, piece.at = nil, launchTime(putOn and piece.stage or last - piece.stage + 1)
 	end
 	if loop then loop:Disconnect() end
 	moving = true
+	refresh()
 	loop = RunService.Heartbeat:Connect(function()
-		if putOn and not character:IsDescendantOf(workspace) then restore() halt() say("Armure arretee") return end
+		if not character:IsDescendantOf(workspace) then halt() say("Suit stopped") return end
 		local now, pending = os.clock() - start, 0
 		for _, piece in ipairs(pieces) do
-			local limb = character:FindFirstChild(piece.goal.limb)
-			if piece.part.Parent and (limb or not putOn) then          -- un bloc detruit est ignore
+			local limb = piece.limb
+			if piece.part.Parent and limb.Parent then          -- un bloc detruit est ignore
 				local t = (now - piece.at) / CONFIG.FLIGHT
 				if t < 1 then pending += 1 end
-				local body = limb and limb.CFrame * piece.goal.cf
+				local body, speed = limb.CFrame * piece.cf, limb.AssemblyLinearVelocity
 				if t < 0 then
-					if putOn then move(piece, piece.stand, Vector3.zero) elseif body then move(piece, body, limb.AssemblyLinearVelocity) end
+					move(piece.part, putOn and piece.stand or body, putOn and Vector3.zero or speed)
 				else
 					piece.from = piece.from or piece.part.CFrame
 					local target = putOn and body or piece.stand          -- recalcule a chaque image : le joueur peut bouger
-					move(piece, t >= 1 and target or poseAt(piece.from, target, t), putOn and limb.AssemblyLinearVelocity or Vector3.zero)
+					move(piece.part, t >= 1 and target or poseAt(piece.from, target, t), putOn and speed or Vector3.zero)
 				end
 			end
 		end
-		if pending == 0 and moving then moving = false finished() end
+		if pending == 0 and moving then moving = false finished() refresh() end
 	end)
 end
 local function toggle()
 	if moving or building then return end
 	local character = player.Character
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	if not humanoid or humanoid.Health <= 0 then error("ton personnage n'est pas pret", 0) end
-	if not worn then
-		if humanoid.RigType ~= Enum.HumanoidRigType.R6 then error("avatar R6 necessaire", 0) end
-		local lost
-		pieces, lost = collect()
-		for _, piece in ipairs(pieces) do
-			piece.stand, piece.collide = piece.part.CFrame, {}
-			for _, part in ipairs(piece.parts) do piece.collide[part] = part.CanCollide part.CanCollide = false end
-		end
-		died = humanoid.Died:Connect(function() restore() halt() say("Armure arretee") end)
-		say("Assemblage...")
-		animate(character, true, function()
-			worn = true
-			if CONFIG.HIDE_BODY then conceal(character) end
-			say(lost > 0 and ("Armure portee, %d blocs manquants"):format(lost) or "Armure portee")
-		end)
-	else
+	if not humanoid or humanoid.Health <= 0 then error("Your character is not ready", 0) end
+	if worn then
 		reveal()
-		say("Retrait...")
-		animate(character, false, function() restore() halt() say("Armure retiree") end)
+		say("Removing the suit...")
+		animate(character, false, function() halt() say("Suit removed") end)
+		return
 	end
+	local found, lost = collect(fit(character, humanoid.RigType == Enum.HumanoidRigType.R15))
+	pieces = found
+	for _, piece in ipairs(pieces) do
+		piece.stand, piece.collide = piece.part.CFrame, {}
+		for _, part in ipairs(piece.parts) do piece.collide[part] = part.CanCollide part.CanCollide = false end
+	end
+	died = humanoid.Died:Connect(function() halt() say("Suit stopped") end)
+	say("Assembling...")
+	animate(character, true, function()
+		worn = true
+		if CONFIG.HIDE_BODY then conceal(character) end
+		local note = lost > 0 and ("Suit on, %d blocks missing"):format(lost) or "Suit on"
+		say(note)
+		task.spawn(function()
+			local ok, pack = pcall(takeJetpack, character)
+			if worn then say(note .. ". " .. (ok and pack or "JetPack error: " .. tostring(pack))) end
+		end)
+	end)
 end
 
--- ===== fenetre =====
-local gui = Instance.new("ScreenGui")
-gui.Name, gui.ResetOnSpawn, gui.DisplayOrder = "ArmureJeu", false, 60
-local card = Instance.new("Frame")
-card.Size, card.Position, card.BackgroundColor3, card.BorderSizePixel = UDim2.fromOffset(300, 128), UDim2.new(0, 20, 1, -160), Color3.fromRGB(18, 28, 40), 0
-card.Active, card.Parent = true, gui
+-- ===== onglet dans la fenetre du F/A-18 =====
+if not (env.PlanePanel and env.PlanePanel.addPage) then
+	loadstring(game:HttpGet(CONFIG.PANEL_URL))()
+	local start = os.clock()
+	while not (env.PlanePanel and env.PlanePanel.addPage) and os.clock() - start < 30 do task.wait(0.2) end
+end
+local panel = env.PlanePanel
+if not (panel and panel.addPage) then error("[Suit] the F/A-18 window did not open, or it is an old version: run again in 5 minutes") end
+local page = panel.addPage("Suit", 190)
 local function text(class, label, x, y, w, h)
 	local o = Instance.new(class)
-	o.Position, o.Size, o.Text, o.TextSize, o.Font = UDim2.fromOffset(x, y), UDim2.fromOffset(w, h), label, 14, Enum.Font.BuilderSansMedium
-	o.TextColor3, o.BackgroundColor3, o.BorderSizePixel, o.TextWrapped = Color3.fromRGB(240, 246, 252), Color3.fromRGB(40, 62, 82), 0, true
-	o.Parent = card
+	o.Position, o.Size, o.Text, o.TextSize, o.Font = UDim2.fromOffset(x, y), UDim2.fromOffset(w, h), label, 15, Enum.Font.BuilderSansMedium
+	o.TextColor3, o.BackgroundColor3, o.BackgroundTransparency, o.BorderSizePixel, o.TextWrapped = Color3.fromRGB(241, 248, 255), Color3.fromRGB(6, 15, 25), 0.2, 0, true
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius, corner.Parent = UDim.new(0, 11), o
+	o.Parent = page
 	return o
 end
-local status = text("TextLabel", total .. " blocs dans le plan", 10, 8, 280, 62)
-status.BackgroundTransparency = 1
+local status = text("TextLabel", ("%d plates, %d blocks.\nBuild lays them on your plot."):format(#DATA, total), 14, 4, 360, 84)
 say = function(message) status.Text = message end
 local function button(label, x, work)
-	text("TextButton", label, x, 80, 135, 36).Activated:Connect(function()
+	local o = text("TextButton", label, x, 100, 174, 44)
+	o.BackgroundColor3, o.TextColor3 = Color3.fromRGB(95, 232, 224), Color3.fromRGB(6, 15, 25)
+	o.Activated:Connect(function()
 		if building then return end
 		local ok, problem = pcall(work)
 		if not ok then say(tostring(problem)) end
 	end)
+	return o
 end
-button("1. Construire", 10, function()
-	if moving or worn then error("retire l'armure d'abord", 0) end
+button("Build", 14, function()
+	if moving or worn then error("Unequip the suit first", 0) end
 	building = true
 	local ok, problem = pcall(construct)
 	building = false
 	if not ok then error(problem, 0) end
 end)
-button("2. Enfiler / retirer", 155, toggle)
-gui.Parent = (gethui and gethui()) or player:WaitForChild("PlayerGui")
-env.ArmureStop = function() restore() halt() gui:Destroy() env.ArmureStop = nil end
+local equip = button("Equip", 200, toggle)
+refresh = function() equip.Text = worn and "Unequip" or "Equip" end
+env.ArmureStop = function()
+	env.ArmureStop = nil
+	halt()
+	refresh = function() end
+	pcall(function() page:ClearAllChildren() end)
+end
+page.Destroying:Connect(function() if env.ArmureStop then env.ArmureStop() end end)          -- Stop all ferme tout
