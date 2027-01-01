@@ -1,10 +1,10 @@
 --[[
 Armure portee dans Build a Boat for Treasure, dans un onglet de la fenetre du F/A-18. Genere par work/ingame.py.
 1. Build : l'Autobuild pose chaque plaque a plat sur ton terrain, en grille carree, avec les blocs de TON inventaire.
-2. Launch (bouton du jeu) : les plaques ne sont plus ancrees.
-3. Equip : elles volent vers leur membre et le suivent, puis le jetpack vient dans le dos. Unequip : trajet inverse.
+2. Equip : le PropertiesTool du jeu les libere sur place (reglage Anchored), sans Launch ; elles volent vers leur membre
+   et le suivent, puis le jetpack vient dans le dos. Unequip : trajet inverse, puis elles sont ancrees de nouveau.
 Avatar R6 ou R15. Le plan est lu en ligne, en memoire : rien n'est ecrit sur la machine.
-Jamais teste en jeu. Le mouvement suppose que ton client simule tes blocs lances ; c'est verifie si l'executeur le permet.
+Jamais teste en jeu. Le mouvement suppose que ton client simule tes blocs liberes ; c'est verifie si l'executeur le permet.
 ]]
 local PLAN = "Mark85_Plaques_Jeu"
 local DATA = {
@@ -84,6 +84,7 @@ local CONFIG = {
 	FLIGHT = 0.8, STEP = 0.16, ARC = 1.1, HIDE_BODY = true,          -- memes reglages que la version Studio
 	GAP = 0.6, MARGIN = 4, LIFT = 0.05,          -- studs : entre deux plaques, au bord du terrain, au-dessus du sol
 	JETPACK = "JetPack",
+	RELEASE_WAIT = 6, CONTROL_WAIT = 8, CHUNK = 150,          -- secondes, secondes, blocs par demande
 }
 local RunService = game:GetService("RunService")
 local player = game:GetService("Players").LocalPlayer
@@ -216,6 +217,7 @@ local function construct()
 	for _, item in ipairs(list) do if goals[item.id] then metal += 1 end end
 	if metal ~= total then error("The plan does not match this script", 0) end
 	state.shift, state.turn, state.moved = Vector3.zero, 0, false
+	for _, item in ipairs(list) do item.collide = true end          -- sinon les plaques liberees traversent le sol ; ton client coupe leurs collisions pendant le port
 	local columns, rows = arrange(list)
 	local _, _, missing = autobuild.survey(list)
 	local blocking, pack = {}, true
@@ -236,7 +238,7 @@ local function construct()
 	local placed = 0
 	for _, item in ipairs(list) do if goals[item.id] and partOf(item) then placed += 1 end end
 	if placed < total then error(("%d / %d blocks placed: Clear plot, then Build again"):format(placed, total), 0) end
-	say("Ready. Press Launch in the game, then Equip" .. (pack and "" or "\nNo JetPack in your inventory"))
+	say("Ready. Stand near the plates and press Equip" .. (pack and "" or "\nNo JetPack in your inventory"))
 end
 
 -- ===== membres : R6 tel quel, R15 recalcule sur les proportions de l'avatar =====
@@ -305,6 +307,38 @@ local function fit(character, r15)
 	return out
 end
 
+-- ===== liberer ou ancrer avec le PropertiesTool : Anchored est une bascule, donc seulement les blocs qui different =====
+local stands = {}          -- place au sol de chaque bloc avant d'etre libere
+local function differing(anchored)
+	local list = {}
+	for _, item in ipairs(items or {}) do
+		local part = partOf(item)
+		if part and part.Anchored ~= anchored then list[#list + 1] = item.model end
+	end
+	return list
+end
+local function setAnchored(anchored)
+	local list = differing(anchored)
+	if #list == 0 then return true end
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	local tool = character and character:FindFirstChild("PropertiesTool") or player.Backpack:FindFirstChild("PropertiesTool")
+	local remote = tool and tool:FindFirstChild("SetPropertieRF")
+	if not (humanoid and humanoid.Health > 0 and remote) then return false, "You need the PropertiesTool to free the plates" end
+	if tool.Parent ~= character then tool.Parent = character task.wait(0.35) end
+	for _ = 1, 2 do
+		for at = 1, #list, CONFIG.CHUNK do
+			local models = table.move(list, at, math.min(at + CONFIG.CHUNK - 1, #list), 1, {})
+			task.spawn(function() pcall(function() remote:InvokeServer("Anchored", models) end) end)
+		end
+		local start = os.clock()
+		repeat task.wait(0.05) list = differing(anchored) until #list == 0 or os.clock() - start > CONFIG.RELEASE_WAIT
+		if #list == 0 then break end
+	end
+	pcall(function() humanoid:UnequipTools() end)
+	return #list == 0, ("The game kept %d blocks %s"):format(#list, anchored and "free" or "anchored")
+end
+
 -- ===== regroupement : un ensemble soude = une piece a deplacer =====
 local function collect(places)
 	if not items then error("Press Build first", 0) end
@@ -313,7 +347,7 @@ local function collect(places)
 		local goal = goals[item.id]
 		local part = goal and partOf(item)
 		if part then
-			if part.Anchored then error("Press Launch in the game first", 0) end
+			if part.Anchored then error("Some plates are still anchored: press Equip again", 0) end
 			local root = part.AssemblyRootPart or part
 			local piece = seen[root]
 			if not piece then
@@ -331,8 +365,7 @@ local function collect(places)
 		end
 	end
 	if #found == 0 then error("No plate found: Build the suit again", 0) end
-	if owned < #found then error(("You only control %d plates out of %d: stand closer and retry"):format(owned, #found), 0) end
-	return found, lost
+	return found, lost, owned
 end
 local function move(part, target, velocity)
 	local root = part.AssemblyRootPart or part
@@ -400,7 +433,7 @@ local function animate(character, putOn, finished)
 				end
 			end
 		end
-		if pending == 0 and moving then moving = false finished() refresh() end
+		if pending == 0 and moving then moving = false finished() refresh() end          -- la boucle continue : elle tient les plaques en place
 	end)
 end
 local function toggle()
@@ -411,14 +444,44 @@ local function toggle()
 	if worn then
 		reveal()
 		say("Removing the suit...")
-		animate(character, false, function() halt() say("Suit removed") end)
+		animate(character, false, function()
+			building = true
+			task.spawn(function()          -- les plaques restent tenues a leur place pendant que le jeu les ancre
+				local ok, done = pcall(setAnchored, true)
+				building = false
+				if worn then halt() say(ok and done and "Suit removed" or "Suit removed, some plates are still loose") end
+			end)
+		end)
 		return
 	end
 	if not items then error("Press Build first", 0) end
-	local found, lost = collect(fit(character, humanoid.RigType == Enum.HumanoidRigType.R15))
+	local function prepare()
+		local places = fit(character, humanoid.RigType == Enum.HumanoidRigType.R15)
+		for _, item in ipairs(items) do
+			local part = partOf(item)
+			if part and part.Anchored then stands[part] = part.CFrame end
+		end
+		say("Freeing the plates...")
+		local free, problem = setAnchored(false)
+		if not free then error(problem, 0) end
+		say("Taking control of the plates...")
+		local found, lost, owned
+		local start = os.clock()
+		repeat
+			found, lost, owned = collect(places)
+			if owned == #found then return found, lost end
+			task.wait(0.2)
+		until os.clock() - start > CONFIG.CONTROL_WAIT
+		error(("You only control %d plates out of %d: stand closer and retry"):format(owned, #found), 0)
+	end
+	building = true
+	local ok, found, lost = pcall(prepare)
+	if not ok then pcall(setAnchored, true) end          -- rien ne reste libre apres un echec
+	building = false
+	if not ok then error(found, 0) end
 	pieces = found
 	for _, piece in ipairs(pieces) do
-		piece.stand, piece.collide = piece.part.CFrame, {}
+		piece.stand, piece.collide = stands[piece.part] or piece.part.CFrame, {}
 		for _, part in ipairs(piece.parts) do piece.collide[part] = part.CanCollide part.CanCollide = false end
 	end
 	died = humanoid.Died:Connect(function() halt() say("Suit stopped") end)
