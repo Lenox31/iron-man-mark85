@@ -38,3 +38,14 @@ Le contrôle local vérifie les données et le projet XML. Il ne lance pas Roblo
 Pour régénérer le plan depuis la racine avec Lune, exécuter `lune run work/export_jetpack.luau`. Le script conserve les 1 077 pièces de la variante sans néon, ajoute un raccord invisible au cou et place le jetpack à côté. Il remplace uniquement le plan généré.
 
 Le lecteur a été testé hors jeu. L’armure reste ancrée. Le plan ne fixe pas les pièces à l’avatar et ne déclenche pas le vol.
+
+## Porter l’armure dans le jeu avec son inventaire
+
+**outputs/INGAME/** contient le plan Mark85_Plaques_Jeu.Build et le script ARMURE_JEU.luau.
+
+1. Copier Mark85_Plaques_Jeu.Build dans le dossier AUTOBUILD de l’exécuteur. Il faut 1 077 MetalBlock.
+2. Ouvrir la fenêtre du F/A-18, puis exécuter ARMURE_JEU.luau.
+3. Cliquer sur **Construire** : l’Autobuild pose les plaques avec les blocs de l’inventaire. Rien n’est posé si le stock ne suffit pas.
+4. Lancer le bateau dans le jeu, puis cliquer sur **Enfiler / retirer**. L’avatar doit être en R6.
+
+`python -X utf8 work/ingame.py` régénère ces deux fichiers depuis work/iron.lua et la V3 sans néon. La logique se trouve dans work/ingame_moteur.luau. Elle a été testée hors jeu avec un plan neutre de 3 plaques, jamais dans Build A Boat For Treasure.
