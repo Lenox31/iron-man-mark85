@@ -217,7 +217,7 @@ local function construct()
 	for _, item in ipairs(list) do if goals[item.id] then metal += 1 end end
 	if metal ~= total then error("The plan does not match this script", 0) end
 	state.shift, state.turn, state.moved = Vector3.zero, 0, false
-	for _, item in ipairs(list) do item.collide = true end          -- sinon les plaques liberees traversent le sol ; ton client coupe leurs collisions pendant le port
+	for _, item in ipairs(list) do item.collide = true if item.kind == CONFIG.JETPACK then item.transparency = 1 end end          -- jetpack invisible pour tous (PropertiesTool, Transparency) ; collisions : sinon les plaques liberees traversent le sol ; ton client coupe leurs collisions pendant le port
 	local columns, rows = arrange(list)
 	local _, _, missing = autobuild.survey(list)
 	local blocking, pack = {}, true
@@ -374,27 +374,53 @@ local function move(part, target, velocity)
 	root.AssemblyAngularVelocity = Vector3.zero
 end
 
--- ===== jetpack : amene dans le dos, puis active par ce que le modele propose vraiment =====
-local function takeJetpack(character)
+-- ===== jetpack : amene dans le dos, active par ce que le modele propose vraiment, puis cache =====
+local gear = {}          -- connexions qui gardent le jetpack cache pendant le port
+local function hide(o)
+	if (o:IsA("BasePart") or o:IsA("Decal")) and hidden[o] == nil then
+		hidden[o] = o.Transparency
+		o.Transparency = 1
+	end
+end
+local function dropGear() for _, c in ipairs(gear) do c:Disconnect() end table.clear(gear) end
+local function trigger(o, character, root)
+	if o:IsA("ProximityPrompt") and fireproximityprompt then
+		o.HoldDuration, o.RequiresLineOfSight = 0, false
+		fireproximityprompt(o)
+	elseif o:IsA("ClickDetector") and fireclickdetector then fireclickdetector(o)
+	elseif o:IsA("TouchTransmitter") and firetouchinterest then
+		for _, body in ipairs({ root, character:FindFirstChild("UpperTorso") or character:FindFirstChild("Torso") }) do
+			firetouchinterest(body, o.Parent, 0)
+			firetouchinterest(body, o.Parent, 1)
+		end
+	end
+end
+local function takeJetpack(character, humanoid)
 	local part
 	for _, item in ipairs(items or {}) do if item.kind == CONFIG.JETPACK then part = partOf(item) end end
 	if not part then return "No JetPack" end
+	local root, model, added = character:FindFirstChild("HumanoidRootPart"), part.Parent, false
+	for _, o in ipairs(model:GetDescendants()) do hide(o) end
 	if part.Anchored or not controlled(part.AssemblyRootPart or part) then return "JetPack out of reach" end
-	local root, added = character:FindFirstChild("HumanoidRootPart"), false
-	local watch = character.DescendantAdded:Connect(function(o) if not o:IsA("Sound") and not o:IsA("Animation") then added = true end end)
-	local model = part.Parent
-	for _ = 1, 20 do
-		if not (part.Parent and root.Parent) or added then break end
+	gear[#gear + 1] = character.DescendantAdded:Connect(function(o)          -- ce que le jeu accroche a l'avatar
+		if o:IsA("Sound") or o:IsA("Animation") then return end
+		added = true
+		hide(o)
+	end)
+	gear[#gear + 1] = player.Backpack.ChildAdded:Connect(function(o)          -- ou un outil qu'il donne
+		if o:IsA("Tool") then task.defer(function() if worn and o.Parent == player.Backpack then humanoid:EquipTool(o) end end) end
+	end)
+	for _ = 1, 30 do
+		if not (worn and part.Parent and root.Parent) or added then break end
 		move(part, root.CFrame * CFrame.new(0, 0, 1.2), root.AssemblyLinearVelocity)
-		for _, o in ipairs(model:GetDescendants()) do
-			if o:IsA("ProximityPrompt") and fireproximityprompt then pcall(fireproximityprompt, o)
-			elseif o:IsA("ClickDetector") and fireclickdetector then pcall(fireclickdetector, o)
-			elseif o:IsA("TouchTransmitter") and firetouchinterest then pcall(firetouchinterest, root, o.Parent, 0) pcall(firetouchinterest, root, o.Parent, 1) end
-		end
+		for _, o in ipairs(model:GetDescendants()) do pcall(trigger, o, character, root) end
 		task.wait(0.1)
 	end
-	watch:Disconnect()
-	return added and "JetPack equipped" or "JetPack behind you: take it by hand"
+	if added then return "JetPack equipped" end
+	local content = {}          -- pour savoir comment ce jetpack se prend vraiment
+	for _, o in ipairs(model:GetDescendants()) do content[#content + 1] = o.ClassName .. ":" .. o.Name end
+	print("[Suit] JetPack = " .. table.concat(content, ", "))
+	return "JetPack not equipped: send the [Suit] line from the F9 console"
 end
 
 -- ===== port =====
@@ -403,6 +429,7 @@ local function halt()
 	if loop then loop:Disconnect() loop = nil end
 	if died then died:Disconnect() died = nil end
 	restore()
+	dropGear()
 	reveal()
 	worn, moving = false, false
 	refresh()
@@ -442,6 +469,7 @@ local function toggle()
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 	if not humanoid or humanoid.Health <= 0 then error("Your character is not ready", 0) end
 	if worn then
+		dropGear()
 		reveal()
 		say("Removing the suit...")
 		animate(character, false, function()
@@ -492,7 +520,7 @@ local function toggle()
 		local note = lost > 0 and ("Suit on, %d blocks missing"):format(lost) or "Suit on"
 		say(note)
 		task.spawn(function()
-			local ok, pack = pcall(takeJetpack, character)
+			local ok, pack = pcall(takeJetpack, character, humanoid)
 			if worn then say(note .. ". " .. (ok and pack or "JetPack error: " .. tostring(pack))) end
 		end)
 	end)
