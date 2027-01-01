@@ -30,3 +30,11 @@ python -X utf8 work/verify.py
 ```
 
 Le contrôle local vérifie les données et le projet XML. Il ne lance pas Roblox. Les logiciels externes, la vidéo de référence et les identifiants de connexion ne sont pas inclus.
+
+## Plan pour le lecteur du F/A-18
+
+[Mark85_Rouge.Build](plans/Mark85_Rouge.Build) contient 1 078 MetalBlock et 1 JetPack. Utiliser le plan local dans le dossier AUTOBUILD du lecteur. Le catalogue en ligne du F/A-18 ne consulte pas ce dépôt privé.
+
+Pour régénérer le plan depuis la racine avec Lune, exécuter `lune run work/export_jetpack.luau`. Le script conserve les 1 077 pièces de la variante sans néon, ajoute un raccord invisible au cou et place le jetpack à côté. Il remplace uniquement le plan généré.
+
+Le lecteur a été testé hors jeu. L’armure reste ancrée. Le plan ne fixe pas les pièces à l’avatar et ne déclenche pas le vol.
