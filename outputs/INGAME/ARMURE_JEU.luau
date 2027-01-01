@@ -240,13 +240,30 @@ for _, side in ipairs({ "Left", "Right" }) do
 end
 local function restPose(character)          -- place des membres au repos, sans l'animation en cours
 	local root = character:FindFirstChild("HumanoidRootPart")
-	local pose, joints, changed = { [root] = CFrame.new(0, 0, 0) }, {}, true
-	for _, o in ipairs(character:GetDescendants()) do if o:IsA("Motor6D") and o.Part0 and o.Part1 then joints[#joints + 1] = o end end
+	if not root then error("Your character is not ready", 0) end
+	local pose, joints, named = { [root] = CFrame.new(0, 0, 0) }, {}, {}
+	local function link(a, atA, b, atB) if a and b and a ~= b then joints[#joints + 1] = { a, atA, b, atB } end end
+	for _, o in ipairs(character:GetDescendants()) do
+		if o:IsA("Motor6D") then link(o.Part0, o.C0, o.Part1, o.C1)
+		elseif o:IsA("AnimationConstraint") then          -- articulations recentes de Roblox
+			local a, b = o.Attachment0, o.Attachment1
+			if a and b then link(a.Parent, a.CFrame, b.Parent, b.CFrame) end
+		elseif o:IsA("Attachment") and o.Name:find("RigAttachment", 1, true) and o.Parent and o.Parent.Parent == character then
+			local other = named[o.Name]          -- meme repere sur les deux membres qui se touchent
+			if other then link(other.Parent, other.CFrame, o.Parent, o.CFrame) else named[o.Name] = o end
+		end
+	end
+	local changed = true
 	while changed do
 		changed = false
-		for _, j in ipairs(joints) do
-			if pose[j.Part0] and not pose[j.Part1] then pose[j.Part1] = pose[j.Part0] * j.C0 * j.C1:Inverse() changed = true end
+		for _, k in ipairs(joints) do
+			local a, atA, b, atB = k[1], k[2], k[3], k[4]
+			if pose[a] and not pose[b] then pose[b] = pose[a] * atA * atB:Inverse() changed = true
+			elseif pose[b] and not pose[a] then pose[a] = pose[b] * atB * atA:Inverse() changed = true end
 		end
+	end
+	for _, part in ipairs(character:GetChildren()) do          -- dernier recours : la posture du moment
+		if part:IsA("BasePart") and not pose[part] then pose[part] = root.CFrame:ToObjectSpace(part.CFrame) end
 	end
 	return pose
 end
@@ -387,6 +404,7 @@ local function toggle()
 		animate(character, false, function() halt() say("Suit removed") end)
 		return
 	end
+	if not items then error("Press Build first", 0) end
 	local found, lost = collect(fit(character, humanoid.RigType == Enum.HumanoidRigType.R15))
 	pieces = found
 	for _, piece in ipairs(pieces) do
