@@ -43,7 +43,7 @@ Le lecteur a été testé hors jeu. L’armure reste ancrée. Le plan ne fixe pa
 
 **outputs/INGAME/ARMURE_JEU.luau** ajoute un onglet **Suit** à la fenêtre du F/A-18, et ouvre cette fenêtre si besoin. Le plan Mark85_Plaques_Jeu.Build est lu en ligne et n’est pas enregistré sur la machine ; le dépôt doit donc être accessible publiquement.
 
-1. **Build** : les 69 plaques sont posées à plat sur le terrain, en rangées, avec 1 077 MetalBlock et 1 JetPack de l’inventaire. Le JetPack est facultatif. Rien n’est posé s’il manque des MetalBlock.
+1. **Build** : les 69 plaques sont posées à plat sur le terrain, en grille carrée, avec 1 077 MetalBlock et 1 JetPack de l’inventaire. Le JetPack est facultatif. Rien n’est posé s’il manque des MetalBlock.
 2. **Launch** : bouton du jeu, qui libère les plaques.
 3. **Equip / Unequip** : les plaques se placent sur l’avatar, R6 ou R15, puis le jetpack vient dans le dos.
 

@@ -1,6 +1,6 @@
 --[[
 Armure portee dans Build a Boat for Treasure, dans un onglet de la fenetre du F/A-18. Genere par work/ingame.py.
-1. Build : l'Autobuild pose chaque plaque a plat sur ton terrain, en rangees, avec les blocs de TON inventaire.
+1. Build : l'Autobuild pose chaque plaque a plat sur ton terrain, en grille carree, avec les blocs de TON inventaire.
 2. Launch (bouton du jeu) : les plaques ne sont plus ancrees.
 3. Equip : elles volent vers leur membre et le suivent, puis le jetpack vient dans le dos. Unequip : trajet inverse.
 Avatar R6 ou R15. Le plan est lu en ligne, en memoire : rien n'est ecrit sur la machine.
@@ -51,37 +51,47 @@ local function bounds(list)
 	end
 	return Vector3.new(lo[1], lo[2], lo[3]), Vector3.new(hi[1], hi[2], hi[3])
 end
--- groupes de blocs -> memes blocs couches sur leur face la plus fine, en rangees centrees sur le terrain (repere du terrain)
-local function lineUp(groups, width, depth, ground)
-	local rows, row, used = {}, nil, 0
+-- groupes de blocs -> memes blocs couches sur leur face la plus fine, en grille carree de cases egales (repere du terrain)
+-- les groupes "upright" (jetpack) restent debout, a droite de la grille
+local function gridUp(groups, width, depth, ground)
+	local plates, extras, cellX, cellZ = {}, {}, 0, 0
 	for _, group in ipairs(groups) do
 		local lo, hi = bounds(group.list)
 		local d, turn = hi - lo, CFrame.new(0, 0, 0)
-		if d.Z <= d.X and d.Z <= d.Y then turn = CFrame.Angles(group.out.Z >= 0 and -math.pi / 2 or math.pi / 2, 0, 0)
-		elseif d.X < d.Y then turn = CFrame.Angles(0, 0, group.out.X >= 0 and math.pi / 2 or -math.pi / 2) end
-		if group.upright then turn = CFrame.new(0, 0, 0) end
+		if group.upright then extras[#extras + 1] = group
+		else
+			plates[#plates + 1] = group
+			if d.Z <= d.X and d.Z <= d.Y then turn = CFrame.Angles(group.out.Z >= 0 and -math.pi / 2 or math.pi / 2, 0, 0)
+			elseif d.X < d.Y then turn = CFrame.Angles(0, 0, group.out.X >= 0 and math.pi / 2 or -math.pi / 2) end
+		end
 		for _, b in ipairs(group.list) do b.cf = turn * b.cf end
 		lo, hi = bounds(group.list)
 		group.lo, group.size = lo, hi - lo
-		if not row or used + group.size.X > width then row, used = { depth = 0, width = 0 }, 0 rows[#rows + 1] = row end
-		row[#row + 1] = group
-		row.width = used + group.size.X
-		row.depth = math.max(row.depth, group.size.Z)
-		used = row.width + CONFIG.GAP
+		if not group.upright then cellX, cellZ = math.max(cellX, group.size.X + CONFIG.GAP), math.max(cellZ, group.size.Z + CONFIG.GAP) end
 	end
-	local deep = -CONFIG.GAP
-	for _, r in ipairs(rows) do deep += r.depth + CONFIG.GAP end
-	local z = -deep / 2
-	for _, r in ipairs(rows) do
-		local x = -r.width / 2
-		for _, group in ipairs(r) do
-			local move = Vector3.new(x, ground + CONFIG.LIFT, z + (r.depth - group.size.Z) / 2) - group.lo
-			for _, b in ipairs(group.list) do b.cf = b.cf + move end
-			x += group.size.X + CONFIG.GAP
-		end
-		z += r.depth + CONFIG.GAP
+	local cell = math.max(cellX, cellZ)          -- cases carrees si le terrain le permet
+	local side = math.ceil(math.sqrt(#plates))
+	if side * cell <= width and math.ceil(#plates / side) * cell <= depth then cellX, cellZ = cell, cell end
+	local extraX = 0
+	for _, group in ipairs(extras) do extraX += group.size.X + CONFIG.GAP end
+	local columns = math.clamp(math.floor((width - extraX) / cellX), 1, side)
+	local rows = math.ceil(#plates / columns)
+	local left, back = -(columns * cellX + extraX) / 2, -rows * cellZ / 2
+	local function put(group, x, z)          -- x, z : centre voulu
+		local move = Vector3.new(x - group.size.X / 2, ground + CONFIG.LIFT, z - group.size.Z / 2) - group.lo
+		for _, b in ipairs(group.list) do b.cf = b.cf + move end
 	end
-	return deep <= depth, #rows
+	for index, group in ipairs(plates) do
+		local column, row = (index - 1) % columns, math.floor((index - 1) / columns)
+		put(group, left + (column + 0.5) * cellX, back + (row + 0.5) * cellZ)
+	end
+	local x, tall = left + columns * cellX, rows * cellZ
+	for _, group in ipairs(extras) do
+		put(group, x + (group.size.X + CONFIG.GAP) / 2, 0)
+		x += group.size.X + CONFIG.GAP
+		tall = math.max(tall, group.size.Z)
+	end
+	return columns * cellX + extraX <= width and tall <= depth, columns, rows
 end
 
 -- ===== etat =====
@@ -118,10 +128,10 @@ local function arrange(list)
 	end
 	for _, group in ipairs(groups) do if #group.list == 0 then error("The plan does not match this script", 0) end end
 	for _, group in ipairs(extra) do groups[#groups + 1] = group end
-	local fits, rows = lineUp(groups, zone.Size.X - 2 * CONFIG.MARGIN, zone.Size.Z - 2 * CONFIG.MARGIN, zone.Size.Y / 2)
+	local fits, columns, rows = gridUp(groups, zone.Size.X - 2 * CONFIG.MARGIN, zone.Size.Z - 2 * CONFIG.MARGIN, zone.Size.Y / 2)
 	if not fits then error("Your plot is too small for this suit", 0) end
 	for _, group in ipairs(groups) do for _, entry in ipairs(group.list) do entry.item.cf = entry.cf end end
-	return rows
+	return columns, rows
 end
 local function construct()
 	local autobuild = env.Autobuild
@@ -136,7 +146,7 @@ local function construct()
 	for _, item in ipairs(list) do if goals[item.id] then metal += 1 end end
 	if metal ~= total then error("The plan does not match this script", 0) end
 	state.shift, state.turn, state.moved = Vector3.zero, 0, false
-	local rows = arrange(list)
+	local columns, rows = arrange(list)
 	local _, _, missing = autobuild.survey(list)
 	local blocking, pack = {}, true
 	for _, text in ipairs(missing) do
@@ -144,7 +154,7 @@ local function construct()
 	end
 	if #blocking > 0 then error("You are missing: " .. table.concat(blocking, ", "), 0) end          -- rien n'est pose si les plaques ne sont pas toutes possibles
 	local done, ok, result = false, false, nil
-	say(("Building in %d rows..."):format(rows))
+	say(("Building a %d x %d grid..."):format(columns, rows))
 	autobuild.run(function()
 		ok, result = pcall(autobuild.build)
 		done = true
