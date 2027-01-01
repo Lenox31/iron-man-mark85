@@ -3,7 +3,7 @@ Armure portee dans Build a Boat for Treasure. Genere par work/ingame.py : modifi
 1. Construire : l'Autobuild du F/A-18 pose les plaques avec les outils du jeu et les blocs de TON inventaire.
 2. Lancer le bateau dans le jeu, pour que les plaques ne soient plus ancrees.
 3. Enfiler / retirer : les plaques volent vers leur membre, le suivent, puis reviennent.
-Il faut : la fenetre du F/A-18 ouverte, AUTOBUILD/<PLAN>.Build dans le dossier de l'executeur, un avatar R6.
+Il faut : la fenetre du F/A-18 ouverte et un avatar R6. Le plan est lu en ligne, en memoire : rien n'est ecrit sur la machine.
 Jamais teste en jeu. Le mouvement suppose que ton client simule tes blocs lances (verifie avant chaque depart si l'executeur le permet).
 ]]
 local PLAN = "Mark85_Plaques_Jeu"
@@ -78,7 +78,7 @@ local DATA = {
 {limb="Left Leg",stage=1,blocks={{1053,0,-1.092,0,1.5708,0,-3.14159},{1054,0,-1.144,0.395,1.5708,0,-3.14159},{1055,0,-1.144,-0.395,1.5708,0,-3.14159},{1056,0,-1.14,-0.018,1.5708,0,-3.14159},{1057,0,-1.1406,-0.018,1.5708,0,-2.35619},{1058,0,-1.1412,-0.018,1.5708,0,-1.5708},{1059,0,-1.1418,-0.018,1.5708,0,-0.7854},{1060,0,-1.172,-0.018,1.5708,0,-3.14159},{1061,0,-1.1726,-0.018,1.5708,0,-2.35619},{1062,0,-1.1732,-0.018,1.5708,0,-1.5708},{1063,0,-1.1738,-0.018,1.5708,0,-0.7854},{1064,0,-1.204,-0.018,1.5708,0,-3.14159},{1065,0,-1.2046,-0.018,1.5708,0,-2.35619},{1066,0,-1.2052,-0.018,1.5708,0,-1.5708},{1067,0,-1.2058,-0.018,1.5708,0,-0.7854},{1068,0,-1.236,-0.018,1.5708,0,-3.14159},{1069,0,-1.2366,-0.018,1.5708,0,-2.35619},{1070,0,-1.2372,-0.018,1.5708,0,-1.5708},{1071,0,-1.2378,-0.018,1.5708,0,-0.7854}}},
 {limb="Head",stage=13,blocks={{1072,0,0.447,0,-1.5708,0,-3.14159},{1073,0,0.496,0,-1.5708,0,-3.14159},{1074,0.457,0.408,0,-1.5708,0.438,-3.14159},{1075,0,0.425,-0.496,-1.5708,0,-3.14159},{1076,-0.457,0.408,0,-1.5708,-0.438,-3.14159},{1077,0,0.425,0.496,-1.5708,0,-3.14159}}}
 }
-local CONFIG = { FLIGHT = 0.8, STEP = 0.16, ARC = 1.1, HIDE_BODY = true, FILE = "AUTOBUILD/" .. PLAN .. ".Build" }          -- memes reglages que la version Studio
+local CONFIG = { FLIGHT = 0.8, STEP = 0.16, ARC = 1.1, HIDE_BODY = true, URL = "https://raw.githubusercontent.com/Lenox31/iron-man-mark85/main/outputs/INGAME/" .. PLAN .. ".Build" }          -- memes reglages que la version Studio
 local RunService = game:GetService("RunService")
 local player = game:GetService("Players").LocalPlayer
 local env = (getgenv and getgenv()) or _G
@@ -124,8 +124,9 @@ local function construct()
 	local autobuild = env.Autobuild
 	if not autobuild then error("ouvre d'abord la fenetre du F/A-18 (LANCER.luau)", 0) end
 	if autobuild.state.busy then error("l'Autobuild travaille deja", 0) end
-	if not isfile(CONFIG.FILE) then error("fichier absent : " .. CONFIG.FILE, 0) end
-	autobuild.choose({ path = CONFIG.FILE, name = PLAN })
+	say("Lecture du plan en ligne...")
+	autobuild.choose({ path = CONFIG.URL, name = PLAN, online = true })          -- online : l'Autobuild le garde en memoire
+	if autobuild.state.path ~= CONFIG.URL then error("plan introuvable en ligne : depot prive ou connexion coupee", 0) end
 	local list = autobuild.state.items
 	if autobuild.state.name ~= PLAN or not list or #list ~= total then error("plan illisible ou different de ce script", 0) end
 	local _, _, missing, outside = autobuild.survey(list)

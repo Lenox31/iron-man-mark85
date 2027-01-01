@@ -3,12 +3,12 @@ Armure portee dans Build a Boat for Treasure. Genere par work/ingame.py : modifi
 1. Construire : l'Autobuild du F/A-18 pose les plaques avec les outils du jeu et les blocs de TON inventaire.
 2. Lancer le bateau dans le jeu, pour que les plaques ne soient plus ancrees.
 3. Enfiler / retirer : les plaques volent vers leur membre, le suivent, puis reviennent.
-Il faut : la fenetre du F/A-18 ouverte, AUTOBUILD/<PLAN>.Build dans le dossier de l'executeur, un avatar R6.
+Il faut : la fenetre du F/A-18 ouverte et un avatar R6. Le plan est lu en ligne, en memoire : rien n'est ecrit sur la machine.
 Jamais teste en jeu. Le mouvement suppose que ton client simule tes blocs lances (verifie avant chaque depart si l'executeur le permet).
 ]]
 local PLAN = --[[PLAN]]nil
 local DATA = --[[DATA]]nil
-local CONFIG = { FLIGHT = 0.8, STEP = 0.16, ARC = 1.1, HIDE_BODY = true, FILE = "AUTOBUILD/" .. PLAN .. ".Build" }          -- memes reglages que la version Studio
+local CONFIG = { FLIGHT = 0.8, STEP = 0.16, ARC = 1.1, HIDE_BODY = true, URL = "https://raw.githubusercontent.com/Lenox31/iron-man-mark85/main/outputs/INGAME/" .. PLAN .. ".Build" }          -- memes reglages que la version Studio
 local RunService = game:GetService("RunService")
 local player = game:GetService("Players").LocalPlayer
 local env = (getgenv and getgenv()) or _G
@@ -54,8 +54,9 @@ local function construct()
 	local autobuild = env.Autobuild
 	if not autobuild then error("ouvre d'abord la fenetre du F/A-18 (LANCER.luau)", 0) end
 	if autobuild.state.busy then error("l'Autobuild travaille deja", 0) end
-	if not isfile(CONFIG.FILE) then error("fichier absent : " .. CONFIG.FILE, 0) end
-	autobuild.choose({ path = CONFIG.FILE, name = PLAN })
+	say("Lecture du plan en ligne...")
+	autobuild.choose({ path = CONFIG.URL, name = PLAN, online = true })          -- online : l'Autobuild le garde en memoire
+	if autobuild.state.path ~= CONFIG.URL then error("plan introuvable en ligne : depot prive ou connexion coupee", 0) end
 	local list = autobuild.state.items
 	if autobuild.state.name ~= PLAN or not list or #list ~= total then error("plan illisible ou different de ce script", 0) end
 	local _, _, missing, outside = autobuild.survey(list)

@@ -43,7 +43,7 @@ Le lecteur a été testé hors jeu. L’armure reste ancrée. Le plan ne fixe pa
 
 **outputs/INGAME/** contient le plan Mark85_Plaques_Jeu.Build et le script ARMURE_JEU.luau.
 
-1. Copier Mark85_Plaques_Jeu.Build dans le dossier AUTOBUILD de l’exécuteur. Il faut 1 077 MetalBlock.
+1. Prévoir 1 077 MetalBlock. Le plan est lu en ligne et n’est pas enregistré sur la machine ; le dépôt doit donc être accessible publiquement.
 2. Ouvrir la fenêtre du F/A-18, puis exécuter ARMURE_JEU.luau.
 3. Cliquer sur **Construire** : l’Autobuild pose les plaques avec les blocs de l’inventaire. Rien n’est posé si le stock ne suffit pas.
 4. Lancer le bateau dans le jeu, puis cliquer sur **Enfiler / retirer**. L’avatar doit être en R6.
