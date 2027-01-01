@@ -44,7 +44,7 @@ Le lecteur a été testé hors jeu. L’armure reste ancrée. Le plan ne fixe pa
 **outputs/INGAME/ARMURE_JEU.luau** ajoute un onglet **Suit** à la fenêtre du F/A-18, et ouvre cette fenêtre si besoin. Le plan Mark85_Plaques_Jeu.Build est lu en ligne et n’est pas enregistré sur la machine ; le dépôt doit donc être accessible publiquement.
 
 1. **Build** : les 69 plaques sont posées à plat sur le terrain, en grille carrée, avec 1 077 MetalBlock et 1 JetPack de l’inventaire. Le JetPack est facultatif. Rien n’est posé s’il manque des MetalBlock.
-2. **Equip** : sans lancer le bateau. Le PropertiesTool libère les plaques sur le terrain (réglage Anchored), elles se placent sur l’avatar, R6 ou R15, puis le jetpack, rendu invisible, vient dans le dos et s’active si son modèle le permet.
+2. **Equip** : sans lancer le bateau. Le PropertiesTool libère les plaques sur le terrain (réglage Anchored), elles se placent sur l’avatar, R6 ou R15, puis le jetpack, rendu invisible, est équipé par un seul clic sur son ClickDetector.
 3. **Unequip** : les plaques reviennent à leur place et sont ancrées de nouveau.
 
 `python -X utf8 work/ingame.py` régénère ces deux fichiers depuis work/iron.lua, la V3 sans néon et plans/Mark85_Rouge.Build. La logique se trouve dans work/ingame_moteur.luau. Elle a été testée hors jeu avec un plan neutre, jamais dans Build A Boat For Treasure.

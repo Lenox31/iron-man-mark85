@@ -189,6 +189,60 @@ end
 local function partOf(item) return item.model and item.model.Parent and item.model:FindFirstChild("PPart") or nil end
 local function controlled(part) return not isnetworkowner or isnetworkowner(part) end
 
+-- ===== liberer ou ancrer avec le PropertiesTool : Anchored est une bascule, donc seulement les blocs qui different =====
+local function packPart() for _, item in ipairs(items or {}) do if item.kind == CONFIG.JETPACK then return partOf(item) end end return nil end
+local function attached(part, character)          -- porte : soude a l'avatar, tout en restant dans tes blocs
+	if not (part and character) then return false end
+	for _, other in ipairs(part:GetConnectedParts(true)) do if other:IsDescendantOf(character) then return true end end
+	return false
+end
+local function holdProperties()
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	local tool = character and character:FindFirstChild("PropertiesTool") or player.Backpack:FindFirstChild("PropertiesTool")
+	local remote = tool and tool:FindFirstChild("SetPropertieRF")
+	if not (humanoid and humanoid.Health > 0 and remote) then return nil end
+	if tool.Parent ~= character then tool.Parent = character task.wait(0.35) end
+	return remote, humanoid
+end
+local function fadePack()          -- PropertiesTool : invisible pour tous. Sa piece principale l'est deja, donc l'Autobuild ne le demande jamais.
+	local part = packPart()
+	local remote, humanoid = nil, nil
+	if part then remote, humanoid = holdProperties() end
+	if not remote then return end
+	local done = false
+	task.spawn(function() pcall(function() remote:InvokeServer("Transparency", { part.Parent }, "100") end) done = true end)
+	local start = os.clock()
+	while not done and os.clock() - start < CONFIG.RELEASE_WAIT do task.wait(0.05) end
+	pcall(function() humanoid:UnequipTools() end)
+end
+local stands = {}          -- place au sol de chaque bloc avant d'etre libere
+local function differing(anchored)
+	local list = {}
+	for _, item in ipairs(items or {}) do
+		local part = partOf(item)
+		if part and part.Anchored ~= anchored and not (anchored and attached(part, player.Character)) then list[#list + 1] = item.model end
+	end
+	return list
+end
+local function setAnchored(anchored)
+	local list = differing(anchored)
+	if #list == 0 then return true end
+	local remote, humanoid = holdProperties()
+	if not remote then return false, "You need the PropertiesTool to free the plates" end
+	for _ = 1, 2 do
+		for at = 1, #list, CONFIG.CHUNK do
+			local models = table.move(list, at, math.min(at + CONFIG.CHUNK - 1, #list), 1, {})
+			task.spawn(function() pcall(function() remote:InvokeServer("Anchored", models) end) end)
+		end
+		local start = os.clock()
+		repeat task.wait(0.05) list = differing(anchored) until #list == 0 or os.clock() - start > CONFIG.RELEASE_WAIT
+		if #list == 0 then break end
+	end
+	pcall(function() humanoid:UnequipTools() end)
+	return #list == 0, ("The game kept %d blocks %s"):format(#list, anchored and "free" or "anchored")
+end
+
 -- ===== pose au sol avec l'inventaire =====
 local function arrange(list)
 	local zone = workspace:FindFirstChild(tostring(player.TeamColor) .. "Zone")
@@ -221,7 +275,7 @@ local function construct()
 	for _, item in ipairs(list) do if goals[item.id] then metal += 1 end end
 	if metal ~= total then error("The plan does not match this script", 0) end
 	state.shift, state.turn, state.moved = Vector3.zero, 0, false
-	for _, item in ipairs(list) do item.collide = true if item.kind == CONFIG.JETPACK then item.transparency = 1 end end          -- jetpack invisible pour tous (PropertiesTool, Transparency) ; collisions : sinon les plaques liberees traversent le sol ; ton client coupe leurs collisions pendant le port
+	for _, item in ipairs(list) do item.collide = true end          -- sinon les plaques liberees traversent le sol ; ton client coupe leurs collisions pendant le port
 	local columns, rows = arrange(list)
 	local _, _, missing = autobuild.survey(list)
 	local blocking, pack = {}, true
@@ -242,6 +296,7 @@ local function construct()
 	local placed = 0
 	for _, item in ipairs(list) do if goals[item.id] and partOf(item) then placed += 1 end end
 	if placed < total then error(("%d / %d blocks placed: Clear plot, then Build again"):format(placed, total), 0) end
+	fadePack()
 	say("Ready. Stand near the plates and press Equip" .. (pack and "" or "\nNo JetPack in your inventory"))
 end
 
@@ -311,38 +366,6 @@ local function fit(character, r15)
 	return out
 end
 
--- ===== liberer ou ancrer avec le PropertiesTool : Anchored est une bascule, donc seulement les blocs qui different =====
-local stands = {}          -- place au sol de chaque bloc avant d'etre libere
-local function differing(anchored)
-	local list = {}
-	for _, item in ipairs(items or {}) do
-		local part = partOf(item)
-		if part and part.Anchored ~= anchored then list[#list + 1] = item.model end
-	end
-	return list
-end
-local function setAnchored(anchored)
-	local list = differing(anchored)
-	if #list == 0 then return true end
-	local character = player.Character
-	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	local tool = character and character:FindFirstChild("PropertiesTool") or player.Backpack:FindFirstChild("PropertiesTool")
-	local remote = tool and tool:FindFirstChild("SetPropertieRF")
-	if not (humanoid and humanoid.Health > 0 and remote) then return false, "You need the PropertiesTool to free the plates" end
-	if tool.Parent ~= character then tool.Parent = character task.wait(0.35) end
-	for _ = 1, 2 do
-		for at = 1, #list, CONFIG.CHUNK do
-			local models = table.move(list, at, math.min(at + CONFIG.CHUNK - 1, #list), 1, {})
-			task.spawn(function() pcall(function() remote:InvokeServer("Anchored", models) end) end)
-		end
-		local start = os.clock()
-		repeat task.wait(0.05) list = differing(anchored) until #list == 0 or os.clock() - start > CONFIG.RELEASE_WAIT
-		if #list == 0 then break end
-	end
-	pcall(function() humanoid:UnequipTools() end)
-	return #list == 0, ("The game kept %d blocks %s"):format(#list, anchored and "free" or "anchored")
-end
-
 -- ===== regroupement : un ensemble soude = une piece a deplacer =====
 local function collect(places)
 	if not items then error("Press Build first", 0) end
@@ -397,63 +420,40 @@ local function hideAll(root)
 	for _, o in ipairs(root:GetDescendants()) do hideGear(o) end
 	listen(root.DescendantAdded, hideGear)
 end
-local function trigger(o, character, root)
-	if o:IsA("ProximityPrompt") and fireproximityprompt then
-		o.HoldDuration, o.RequiresLineOfSight, o.MaxActivationDistance = 0, false, 50
-		fireproximityprompt(o)
-	elseif o:IsA("ClickDetector") and fireclickdetector then fireclickdetector(o)
-	elseif o:IsA("TouchTransmitter") and firetouchinterest then
-		for _, body in ipairs({ root, character:FindFirstChild("UpperTorso") or character:FindFirstChild("Torso") }) do
-			firetouchinterest(body, o.Parent, 0)
-			task.wait()          -- contact et fin de contact dans la meme image : le serveur peut ne rien voir
-			firetouchinterest(body, o.Parent, 1)
-		end
-	end
+local function clickPack(part)
+	local detector = part.Parent and part.Parent:FindFirstChildOfClass("ClickDetector")
+	if not (detector and fireclickdetector) then return false end
+	fireclickdetector(detector)
+	return true
 end
-local function wornPack(character)
-	for _, o in ipairs(character:GetChildren()) do if o.Name:lower():find("jetpack", 1, true) then return o end end
-	return nil
+local function waitPack(part, character, wanted)
+	local start = os.clock()
+	repeat
+		if attached(part, character) == wanted then return true end
+		task.wait(0.05)
+	until os.clock() - start > 1.5
+	return attached(part, character) == wanted
 end
-local function takeJetpack(character, humanoid)
-	local part
-	for _, item in ipairs(items or {}) do if item.kind == CONFIG.JETPACK then part = partOf(item) end end
-	local already = wornPack(character)
-	if already then hideAll(already) return "JetPack equipped" end
+local function takeJetpack(character)
+	local part, root = packPart(), character:FindFirstChild("HumanoidRootPart")
 	if not part then return "No JetPack" end
-	local root, model, added, trace = character:FindFirstChild("HumanoidRootPart"), part.Parent, false, {}
-	hideAll(model)
-	local function note(text)
-		if #trace < 12 then trace[#trace + 1] = text print("[Suit] " .. text) end
+	hideAll(part.Parent)
+	if attached(part, character) then return "JetPack equipped" end
+	local home, near = root.CFrame, not part.Anchored and controlled(part.AssemblyRootPart or part)
+	for _ = 1, 3 do          -- un seul clic a la fois : un second peut le retirer
+		if not (worn and part.Parent and root.Parent) then return "JetPack lost" end
+		if near then move(part, root.CFrame * CFrame.new(0, 0, 3), root.AssemblyLinearVelocity)
+		else root.CFrame = part.CFrame + Vector3.new(0, 4, 0) end          -- pas controle : c'est l'avatar qui s'approche
+		task.wait(0.2)
+		if not clickPack(part) then return "This executor cannot click: take the JetPack by hand" end
+		if waitPack(part, character, true) then return "JetPack equipped" end
 	end
-	listen(character.DescendantAdded, function(o)          -- ce que le jeu accroche a l'avatar
-		if o:IsA("Sound") or o:IsA("Animation") then return end
-		note("added " .. o.ClassName .. ":" .. o.Name)
-		hideGear(o)
-		if not added then added = true if worn then say("Suit on. JetPack equipped") end end
-	end)
-	listen(player.Backpack.ChildAdded, function(o)          -- ou un outil qu'il donne
-		note("tool " .. o.Name)
-		if o:IsA("Tool") then task.defer(function() if worn and o.Parent == player.Backpack then humanoid:EquipTool(o) end end) end
-	end)
-	local content = {}
-	for _, o in ipairs(model:GetDescendants()) do
-		content[#content + 1] = o.ClassName .. ":" .. o.Name
-		if o:IsA("ClickDetector") then listen(o.MouseClick, function() note("click " .. o.Parent.Name) end)
-		elseif o:IsA("ProximityPrompt") then listen(o.Triggered, function() note("prompt " .. o.Parent.Name) end) end
-	end
-	print("[Suit] JetPack = " .. table.concat(content, ", "))
-	local home, free = root.CFrame, not part.Anchored and controlled(part.AssemblyRootPart or part)
-	for _ = 1, 30 do
-		if not (worn and part.Parent and root.Parent) or added then break end
-		if free then move(part, root.CFrame * CFrame.new(0, 0, 1.2), root.AssemblyLinearVelocity)
-		else root.CFrame = part.CFrame + Vector3.new(0, 2, 0) end          -- pas controle : c'est l'avatar qui va au jetpack
-		for _, o in ipairs(model:GetDescendants()) do if not added then pcall(trigger, o, character, root) end end
-		task.wait(0.1)
-	end
-	if not free and root.Parent then root.CFrame = home end
-	if added then return "JetPack equipped" end
-	note("auto-equip failed")
-	return "Take the JetPack by hand once, then send the [Suit] lines (F9)"
+	if not near then root.CFrame = home end
+	return "JetPack not equipped: click it by hand"
+end
+local function dropJetpack(character)
+	local part = packPart()
+	if part and attached(part, character) and clickPack(part) then waitPack(part, character, false) end
 end
 
 -- ===== posture en vol : l'avatar "tombe" avec le jetpack, donc bras leves ; on garde sa posture de repos =====
@@ -552,7 +552,8 @@ local function toggle()
 		animate(character, false, function()
 			building = true
 			task.spawn(function()          -- les plaques restent tenues a leur place pendant que le jeu les ancre
-				local ok, done = pcall(setAnchored, true)
+				pcall(dropJetpack, character)
+				local ok, done = pcall(setAnchored, true)          -- jamais le jetpack s'il est encore sur toi : ca te figerait
 				building = false
 				if worn then halt() say(ok and done and "Suit removed" or "Suit removed, some plates are still loose") end
 			end)
@@ -598,7 +599,7 @@ local function toggle()
 		local note = lost > 0 and ("Suit on, %d blocks missing"):format(lost) or "Suit on"
 		say(note)
 		task.spawn(function()
-			local ok, pack = pcall(takeJetpack, character, humanoid)
+			local ok, pack = pcall(takeJetpack, character)
 			if worn then say(note .. ". " .. (ok and pack or "JetPack error: " .. tostring(pack))) end
 		end)
 	end)
