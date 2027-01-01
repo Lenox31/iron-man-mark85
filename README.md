@@ -1,0 +1,32 @@
+# Iron Man · Mark 85
+
+[Ouvrir le projet Studio](outputs/NANOTECH/IronMan_V2.rbxlx) · [Plaques V2](outputs/Mark85_V2_Plaques.build) · [Armure assemblée V2](outputs/Mark85_V2_Assemblee.build)
+
+![Capture du test R6 dans Studio](outputs/NANOTECH/Test_IronMan.jpg)
+
+## Reprendre sur un autre ordinateur
+
+Clone le dépôt privé ou télécharge le ZIP et décompresse-le. Dans Roblox Studio, ouvre **outputs/NANOTECH/IronMan_V2.rbxlx** et lance **Play**. Approche-toi du bouton rouge et clique pour enfiler ou retirer l’armure. Les panneaux apparaissent au lancement. Le fichier NANOTECH_DEMO.rbxlx est la démo antérieure servant de base au générateur.
+
+## État des tests
+
+Le test local sur avatar R6 dans Studio a confirmé le suivi des 69 panneaux pendant la marche, puis leur retour au repos. Les 1 077 blocs visuels de la V2 comprennent 1 011 blocs métalliques et 66 néons. Le script serveur masque le corps pendant le port de l’armure.
+
+Les fichiers .build contiennent aussi un bouton, deux délais et un Cake. Ils décrivent des positions statiques. Le mouvement de la démo dépend du script serveur Studio. Le déploiement dans Build A Boat For Treasure et le multijoueur restent à vérifier.
+
+## Fichiers et reconstruction
+
+- **outputs/** contient les prototypes, les versions assemblées et séparées, la variante V3 sans néon et les aperçus. Simulation.gif illustre un mouvement hors jeu.
+- **work/mk2.py** produit les deux .build V2 et les positions de chaque panneau dans panelsV2.json. Il utilise les fonctions de model.py. Les fichiers mk.py et suit.py conservent les prototypes.
+- **work/studio.py** utilise ces positions et la démo de base pour générer IronMan_V2.rbxlx et work/iron.lua. Modifie le générateur pour conserver les changements après reconstruction.
+
+Depuis la racine du dépôt, avec Python 3.10 ou plus récent, les commandes suivantes régénèrent et remplacent les sorties V2. Ferme d’abord le fichier Studio et sauvegarde tes modifications.
+
+```sh
+python -m pip install -r requirements.txt
+python -X utf8 work/mk2.py
+python -X utf8 work/studio.py
+python -X utf8 work/verify.py
+```
+
+Le contrôle local vérifie les données et le projet XML. Il ne lance pas Roblox. Les logiciels externes, la vidéo de référence et les identifiants de connexion ne sont pas inclus.
